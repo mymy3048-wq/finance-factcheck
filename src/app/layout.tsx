@@ -15,6 +15,12 @@ export const metadata: Metadata = {
   alternates: {
     canonical: "/",
   },
+  verification: {
+    google: "HsXRlnJhL1ugxuoPVntQNBWRqu-m5ZlFimNEfk3d0aI",
+    other: {
+      "naver-site-verification": "b2e8a61c7326f5d3729d7ea96ebca8e7a0376e30",
+    },
+  },
   openGraph: {
     type: "website",
     locale: "ko_KR",
