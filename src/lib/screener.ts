@@ -1,0 +1,24 @@
+export type ScreenerTag = "자사주 10%+" | "고배당" | "소부장" | "저PER·고ROE";
+
+export interface ScreenerStock {
+  ticker: string;
+  name: string;
+  market: "코스피" | "코스닥";
+  sector: string;
+  tags: ScreenerTag[];
+  per: number;
+  pbr: number;
+  roe: number;
+  dividendYield: number;
+  treasuryRatio: number;
+  opGrowthH1: number;
+  factCheck: string;
+  youtubeId?: string;
+}
+
+export interface ScreenerDataset {
+  updatedAt: string;
+  source: string;
+  universeCount: number;
+  items: ScreenerStock[];
+}
