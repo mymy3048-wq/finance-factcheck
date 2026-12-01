@@ -1,4 +1,10 @@
-export type ScreenerTag = "12월 배당 TOP6" | "자사주 10%+" | "고배당" | "소부장" | "저PER·고ROE";
+export type ScreenerTag =
+  | "12월 배당 TOP6"
+  | "자사주 10%+"
+  | "고배당"
+  | "저PER·고ROE"
+  | "밸류업 공시"
+  | "소부장";
 
 export interface ScreenerStock {
   ticker: string;
@@ -13,7 +19,11 @@ export interface ScreenerStock {
   treasuryRatio: number;
   opGrowthH1: number;
   factCheck: string;
+  mcap?: number;
+  payout?: number;
+  valueUp?: boolean;
   youtubeId?: string;
+  featured?: boolean;
 }
 
 export interface ScreenerDataset {

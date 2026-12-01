@@ -5,9 +5,13 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
   Database,
   PlayCircle,
+  RotateCcw,
   Search,
+  SlidersHorizontal,
 } from "lucide-react";
 import type {
   ScreenerDataset,
@@ -16,8 +20,17 @@ import type {
 } from "@/lib/screener";
 
 type FilterOption = "전체" | ScreenerTag;
-type SortKey = "per" | "pbr" | "roe" | "dividendYield" | "treasuryRatio";
+type MarketOption = "전체" | "코스피" | "코스닥";
+type SortKey =
+  | "per"
+  | "pbr"
+  | "roe"
+  | "dividendYield"
+  | "treasuryRatio"
+  | "opGrowthH1";
 type SortDir = "asc" | "desc";
+
+const PAGE_SIZE = 50;
 
 const FILTER_TABS: FilterOption[] = [
   "전체",
@@ -25,6 +38,7 @@ const FILTER_TABS: FilterOption[] = [
   "자사주 10%+",
   "고배당",
   "저PER·고ROE",
+  "밸류업 공시",
   "소부장",
 ];
 
@@ -33,8 +47,34 @@ const TAG_STYLES: Record<ScreenerTag, string> = {
   "자사주 10%+": "bg-emerald-50 text-emerald-700 border-emerald-200",
   고배당: "bg-blue-50 text-brand-700 border-blue-200",
   "저PER·고ROE": "bg-amber-50 text-amber-800 border-amber-200",
+  "밸류업 공시": "bg-indigo-50 text-indigo-700 border-indigo-200",
   소부장: "bg-slate-100 text-slate-700 border-slate-200",
 };
+
+interface CustomFilters {
+  maxPer: string;
+  maxPbr: string;
+  minRoe: string;
+  minDiv: string;
+  minTreasury: string;
+  minOpGrowth: string;
+}
+
+const EMPTY_FILTERS: CustomFilters = {
+  maxPer: "",
+  maxPbr: "",
+  minRoe: "",
+  minDiv: "",
+  minTreasury: "",
+  minOpGrowth: "",
+};
+
+function parseNum(raw: string): number | null {
+  const t = raw.trim();
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
 
 export default function ScreenerClient({
   initialData,
@@ -44,13 +84,18 @@ export default function ScreenerClient({
   const [dataset, setDataset] = useState<ScreenerDataset | null>(
     initialData ?? null
   );
+  const [hydratedFull, setHydratedFull] = useState(false);
   const [loading, setLoading] = useState(!initialData);
   const [error, setError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<FilterOption>("전체");
+  const [market, setMarket] = useState<MarketOption>("전체");
   const [query, setQuery] = useState("");
+  const [showFilters, setShowFilters] = useState(false);
+  const [filters, setFilters] = useState<CustomFilters>(EMPTY_FILTERS);
   const [sortKey, setSortKey] = useState<SortKey>("dividendYield");
   const [sortDir, setSortDir] = useState<SortDir>("desc");
+  const [page, setPage] = useState(1);
 
   useEffect(() => {
     let cancelled = false;
@@ -62,6 +107,7 @@ export default function ScreenerClient({
       .then((data) => {
         if (!cancelled) {
           setDataset(data);
+          setHydratedFull(true);
           setLoading(false);
         }
       })
@@ -76,6 +122,34 @@ export default function ScreenerClient({
     };
   }, [initialData]);
 
+  // Reset to page 1 when filters/search/sort change
+  useEffect(() => {
+    setPage(1);
+  }, [activeTab, market, query, filters, sortKey, sortDir]);
+
+  const activeCustomCount = useMemo(() => {
+    return Object.values(filters).filter((v) => v.trim() !== "").length;
+  }, [filters]);
+
+  const tabCounts = useMemo(() => {
+    const items = dataset?.items ?? [];
+    const counts: Record<FilterOption, number> = {
+      전체: items.length,
+      "12월 배당 TOP6": 0,
+      "자사주 10%+": 0,
+      고배당: 0,
+      "저PER·고ROE": 0,
+      "밸류업 공시": 0,
+      소부장: 0,
+    };
+    for (const s of items) {
+      for (const t of s.tags) {
+        if (t in counts) counts[t] += 1;
+      }
+    }
+    return counts;
+  }, [dataset]);
+
   const handleSort = (key: SortKey) => {
     if (sortKey === key) {
       setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
@@ -85,26 +159,81 @@ export default function ScreenerClient({
     }
   };
 
+  const resetAll = () => {
+    setActiveTab("전체");
+    setMarket("전체");
+    setQuery("");
+    setFilters(EMPTY_FILTERS);
+  };
+
   const filteredStocks = useMemo(() => {
     const items: ScreenerStock[] = dataset?.items ?? [];
     const q = query.trim().toLowerCase();
 
+    const maxPer = parseNum(filters.maxPer);
+    const maxPbr = parseNum(filters.maxPbr);
+    const minRoe = parseNum(filters.minRoe);
+    const minDiv = parseNum(filters.minDiv);
+    const minTreasury = parseNum(filters.minTreasury);
+    const minOpGrowth = parseNum(filters.minOpGrowth);
+
     return items
       .filter((stock) => {
-        const matchesTab =
-          activeTab === "전체" || stock.tags.includes(activeTab);
-        const matchesQuery =
-          !q ||
-          stock.name.toLowerCase().includes(q) ||
-          stock.ticker.includes(q) ||
-          stock.sector.toLowerCase().includes(q);
-        return matchesTab && matchesQuery;
+        if (activeTab !== "전체" && !stock.tags.includes(activeTab)) {
+          return false;
+        }
+        if (market !== "전체" && stock.market !== market) {
+          return false;
+        }
+        if (
+          q &&
+          !stock.name.toLowerCase().includes(q) &&
+          !stock.ticker.includes(q) &&
+          !stock.sector.toLowerCase().includes(q)
+        ) {
+          return false;
+        }
+        if (maxPer !== null && (stock.per <= 0 || stock.per > maxPer)) {
+          return false;
+        }
+        if (maxPbr !== null && (stock.pbr <= 0 || stock.pbr > maxPbr)) {
+          return false;
+        }
+        if (minRoe !== null && stock.roe < minRoe) {
+          return false;
+        }
+        if (minDiv !== null && stock.dividendYield < minDiv) {
+          return false;
+        }
+        if (minTreasury !== null && stock.treasuryRatio < minTreasury) {
+          return false;
+        }
+        if (minOpGrowth !== null && stock.opGrowthH1 < minOpGrowth) {
+          return false;
+        }
+        return true;
       })
       .sort((a, b) => {
-        const diff = a[sortKey] - b[sortKey];
+        const av = a[sortKey];
+        const bv = b[sortKey];
+        // For PER/PBR ascending, push non-positive (missing/loss) values to the bottom
+        if ((sortKey === "per" || sortKey === "pbr") && sortDir === "asc") {
+          const aInvalid = av <= 0;
+          const bInvalid = bv <= 0;
+          if (aInvalid && !bInvalid) return 1;
+          if (!aInvalid && bInvalid) return -1;
+        }
+        const diff = av - bv;
         return sortDir === "asc" ? diff : -diff;
       });
-  }, [dataset, activeTab, query, sortKey, sortDir]);
+  }, [dataset, activeTab, market, query, filters, sortKey, sortDir]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredStocks.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages);
+  const pagedStocks = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredStocks.slice(start, start + PAGE_SIZE);
+  }, [filteredStocks, safePage]);
 
   const SortIcon = ({ col }: { col: SortKey }) => {
     if (sortKey !== col) {
@@ -120,7 +249,7 @@ export default function ScreenerClient({
   if (loading) {
     return (
       <div className="rounded-xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-        상장사 스크리닝 데이터를 불러오는 중입니다...
+        상장사 2,597곳 DART 데이터를 불러오는 중입니다...
       </div>
     );
   }
@@ -134,19 +263,22 @@ export default function ScreenerClient({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {/* Meta Info Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
         <div className="flex items-center gap-2">
-          <Database className="h-4 w-4 text-brand-600" />
+          <Database className="h-4 w-4 shrink-0 text-brand-600" />
           <span>
-            전수조사 모집단:{" "}
+            수록 모집단:{" "}
             <strong className="text-slate-900">
-              {dataset?.universeCount.toLocaleString("ko-KR")}개 상장 보통주
-            </strong>{" "}
+              {(dataset?.universeCount ?? 0).toLocaleString("ko-KR")}개 상장 보통주
+            </strong>
+            {!hydratedFull && (
+              <span className="ml-1 text-slate-400">(전체 로딩 중...)</span>
+            )}{" "}
             · 조건 일치:{" "}
             <strong className="text-brand-600">
-              {filteredStocks.length}개 종목
+              {filteredStocks.length.toLocaleString("ko-KR")}개 종목
             </strong>
           </span>
         </div>
@@ -155,26 +287,89 @@ export default function ScreenerClient({
         </span>
       </div>
 
-      {/* Filter Tabs + Search Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex flex-wrap gap-1.5">
-          {FILTER_TABS.map((tab) => {
-            const active = activeTab === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                onClick={() => setActiveTab(tab)}
-                className={`rounded-lg px-3.5 py-2 text-xs font-bold transition sm:text-sm ${
+      {/* Preset Filter Tabs */}
+      <div className="flex flex-wrap gap-1.5">
+        {FILTER_TABS.map((tab) => {
+          const active = activeTab === tab;
+          const cnt = tabCounts[tab];
+          return (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setActiveTab(tab)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold transition sm:text-sm ${
+                active
+                  ? "bg-slate-900 text-white"
+                  : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              <span>{tab}</span>
+              <span
+                className={`rounded-full px-1.5 py-0.5 text-[10px] tabular-nums ${
                   active
-                    ? "bg-slate-900 text-white"
-                    : "border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                    ? "bg-white/20 text-white"
+                    : "bg-slate-100 text-slate-500"
                 }`}
               >
-                {tab}
+                {cnt.toLocaleString("ko-KR")}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Search + Market + Detailed Filter Toggle */}
+      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Market pills */}
+          <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs font-semibold">
+            {(["전체", "코스피", "코스닥"] as MarketOption[]).map((mk) => (
+              <button
+                key={mk}
+                type="button"
+                onClick={() => setMarket(mk)}
+                className={`rounded-md px-2.5 py-1.5 transition ${
+                  market === mk
+                    ? "bg-slate-900 text-white"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                {mk}
               </button>
-            );
-          })}
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowFilters((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition ${
+              showFilters || activeCustomCount > 0
+                ? "border-brand-600 bg-brand-50 text-brand-700"
+                : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            상세 수치 필터
+            {activeCustomCount > 0 && (
+              <span className="rounded-full bg-brand-600 px-1.5 py-0.5 text-[10px] text-white">
+                {activeCustomCount}
+              </span>
+            )}
+          </button>
+
+          {(activeTab !== "전체" ||
+            market !== "전체" ||
+            query.trim() !== "" ||
+            activeCustomCount > 0) && (
+            <button
+              type="button"
+              onClick={resetAll}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-500 hover:bg-slate-50 hover:text-slate-800"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              초기화
+            </button>
+          )}
         </div>
 
         <div className="relative w-full sm:w-72">
@@ -183,11 +378,159 @@ export default function ScreenerClient({
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="종목명, 티커, 섹터 검색..."
+            placeholder="종목명, 티커(6자리), 업종 검색..."
             className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-brand-500 focus:outline-none focus:ring-2 focus:ring-brand-100"
           />
         </div>
       </div>
+
+      {/* Detailed Numeric Filter Drawer */}
+      {showFilters && (
+        <div className="rounded-xl border border-slate-200 bg-slate-50/80 p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold text-slate-700">
+              원하는 재무 기준을 직접 입력하세요 (비워두면 제한 없음)
+            </span>
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters({
+                    ...EMPTY_FILTERS,
+                    maxPbr: "0.85",
+                    minRoe: "10",
+                    minDiv: "4",
+                    minOpGrowth: "15",
+                  })
+                }
+                className="rounded-md border border-rose-200 bg-rose-50 px-2 py-1 text-[11px] font-semibold text-rose-700 hover:bg-rose-100"
+              >
+                12월 배당 4단계 공식 적용
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters({
+                    ...EMPTY_FILTERS,
+                    maxPer: "8",
+                    maxPbr: "1.0",
+                    minRoe: "12",
+                  })
+                }
+                className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-800 hover:bg-amber-100"
+              >
+                저평가 고수익 (PER≤8·PBR≤1·ROE≥12%)
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setFilters({
+                    ...EMPTY_FILTERS,
+                    minTreasury: "10",
+                    minDiv: "3",
+                  })
+                }
+                className="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+              >
+                자사주 10%+ & 배당 3%+
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            <label className="space-y-1">
+              <span className="block text-[11px] font-semibold text-slate-600">
+                PER 최대 (배 이하)
+              </span>
+              <input
+                type="number"
+                step="0.5"
+                placeholder="예: 10"
+                value={filters.maxPer}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, maxPer: e.target.value }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] font-semibold text-slate-600">
+                PBR 최대 (배 이하)
+              </span>
+              <input
+                type="number"
+                step="0.1"
+                placeholder="예: 0.85"
+                value={filters.maxPbr}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, maxPbr: e.target.value }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] font-semibold text-slate-600">
+                ROE 최소 (% 이상)
+              </span>
+              <input
+                type="number"
+                step="1"
+                placeholder="예: 10"
+                value={filters.minRoe}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, minRoe: e.target.value }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] font-semibold text-slate-600">
+                배당률 최소 (% 이상)
+              </span>
+              <input
+                type="number"
+                step="0.5"
+                placeholder="예: 4"
+                value={filters.minDiv}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, minDiv: e.target.value }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] font-semibold text-slate-600">
+                자사주 최소 (% 이상)
+              </span>
+              <input
+                type="number"
+                step="1"
+                placeholder="예: 10"
+                value={filters.minTreasury}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, minTreasury: e.target.value }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="block text-[11px] font-semibold text-slate-600">
+                상반기 이익 (% 이상)
+              </span>
+              <input
+                type="number"
+                step="5"
+                placeholder="예: 15"
+                value={filters.minOpGrowth}
+                onChange={(e) =>
+                  setFilters((f) => ({ ...f, minOpGrowth: e.target.value }))
+                }
+                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-brand-500 focus:outline-none"
+              />
+            </label>
+          </div>
+        </div>
+      )}
 
       {/* Desktop Table */}
       <div className="hidden overflow-hidden rounded-xl border border-slate-200 bg-white md:block">
@@ -242,46 +585,76 @@ export default function ScreenerClient({
                     자사주 <SortIcon col="treasuryRatio" />
                   </button>
                 </th>
+                <th className="px-2.5 py-3 text-right">
+                  <button
+                    type="button"
+                    onClick={() => handleSort("opGrowthH1")}
+                    className="inline-flex items-center gap-1 hover:text-slate-900"
+                  >
+                    상반기 이익 <SortIcon col="opGrowthH1" />
+                  </button>
+                </th>
                 <th className="px-4 py-3">DART 팩트체크 요약</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {filteredStocks.map((s) => (
+              {pagedStocks.map((s) => (
                 <tr key={s.ticker} className="transition hover:bg-slate-50/70">
-                  <td className="px-4 py-3.5">
+                  <td className="px-4 py-3">
                     <div className="font-bold text-slate-900">{s.name}</div>
                     <div className="text-xs text-slate-400">
                       {s.ticker} · {s.market} · {s.sector}
                     </div>
                   </td>
-                  <td className="px-3 py-3.5">
+                  <td className="px-3 py-3">
                     <div className="flex flex-wrap gap-1">
-                      {s.tags.map((tag) => (
-                        <span
-                          key={tag}
-                          className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${TAG_STYLES[tag]}`}
-                        >
-                          {tag}
-                        </span>
-                      ))}
+                      {s.tags.length > 0 ? (
+                        s.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${TAG_STYLES[tag]}`}
+                          >
+                            {tag}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="text-xs text-slate-300">-</span>
+                      )}
                     </div>
                   </td>
-                  <td className="px-2.5 py-3.5 text-right font-semibold tabular-nums text-slate-800">
-                    {s.per.toFixed(1)}배
+                  <td className="px-2.5 py-3 text-right font-semibold tabular-nums text-slate-800">
+                    {s.per > 0 ? `${s.per.toFixed(1)}배` : "-"}
                   </td>
-                  <td className="px-2.5 py-3.5 text-right font-semibold tabular-nums text-slate-800">
-                    {s.pbr.toFixed(2)}배
+                  <td className="px-2.5 py-3 text-right font-semibold tabular-nums text-slate-800">
+                    {s.pbr > 0 ? `${s.pbr.toFixed(2)}배` : "-"}
                   </td>
-                  <td className="px-2.5 py-3.5 text-right font-semibold tabular-nums text-slate-900">
-                    {s.roe.toFixed(1)}%
+                  <td
+                    className={`px-2.5 py-3 text-right font-semibold tabular-nums ${
+                      s.roe < 0 ? "text-red-500" : "text-slate-900"
+                    }`}
+                  >
+                    {s.roe !== 0 ? `${s.roe.toFixed(1)}%` : "-"}
                   </td>
-                  <td className="px-2.5 py-3.5 text-right font-bold tabular-nums text-brand-600">
-                    {s.dividendYield.toFixed(1)}%
+                  <td className="px-2.5 py-3 text-right font-bold tabular-nums text-brand-600">
+                    {s.dividendYield > 0 ? `${s.dividendYield.toFixed(1)}%` : "-"}
                   </td>
-                  <td className="px-2.5 py-3.5 text-right font-semibold tabular-nums text-emerald-700">
-                    {s.treasuryRatio.toFixed(1)}%
+                  <td className="px-2.5 py-3 text-right font-semibold tabular-nums text-emerald-700">
+                    {s.treasuryRatio > 0 ? `${s.treasuryRatio.toFixed(1)}%` : "-"}
                   </td>
-                  <td className="max-w-xs px-4 py-3.5 text-xs leading-relaxed text-slate-600">
+                  <td
+                    className={`px-2.5 py-3 text-right font-semibold tabular-nums ${
+                      s.opGrowthH1 > 0
+                        ? "text-emerald-700"
+                        : s.opGrowthH1 < 0
+                        ? "text-red-500"
+                        : "text-slate-400"
+                    }`}
+                  >
+                    {s.opGrowthH1 !== 0
+                      ? `${s.opGrowthH1 > 0 ? "+" : ""}${s.opGrowthH1.toFixed(1)}%`
+                      : "-"}
+                  </td>
+                  <td className="max-w-xs px-4 py-3 text-xs leading-relaxed text-slate-600">
                     <div>{s.factCheck}</div>
                     {s.youtubeId && (
                       <a
@@ -297,13 +670,13 @@ export default function ScreenerClient({
                   </td>
                 </tr>
               ))}
-              {filteredStocks.length === 0 && (
+              {pagedStocks.length === 0 && (
                 <tr>
                   <td
-                    colSpan={8}
+                    colSpan={9}
                     className="px-4 py-10 text-center text-sm text-slate-400"
                   >
-                    조건에 일치하는 종목이 없습니다.
+                    조건에 일치하는 종목이 없습니다. 필터 조건을 완화해 보세요.
                   </td>
                 </tr>
               )}
@@ -322,6 +695,7 @@ export default function ScreenerClient({
                 ["dividendYield", "배당률"],
                 ["roe", "ROE"],
                 ["treasuryRatio", "자사주"],
+                ["opGrowthH1", "상반기이익"],
                 ["per", "PER"],
               ] as [SortKey, string][]
             ).map(([k, label]) => (
@@ -341,7 +715,7 @@ export default function ScreenerClient({
           </div>
         </div>
 
-        {filteredStocks.map((s) => (
+        {pagedStocks.map((s) => (
           <article
             key={s.ticker}
             className="rounded-xl border border-slate-200 bg-white p-4"
@@ -365,35 +739,51 @@ export default function ScreenerClient({
               </div>
             </div>
 
-            <div className="mt-3 grid grid-cols-5 gap-1.5 rounded-lg bg-slate-50 p-2 text-center">
+            <div className="mt-3 grid grid-cols-6 gap-1 rounded-lg bg-slate-50 p-2 text-center">
               <div>
                 <div className="text-[10px] text-slate-400">PER</div>
                 <div className="text-xs font-bold text-slate-800">
-                  {s.per.toFixed(1)}
+                  {s.per > 0 ? s.per.toFixed(1) : "-"}
                 </div>
               </div>
               <div>
                 <div className="text-[10px] text-slate-400">PBR</div>
                 <div className="text-xs font-bold text-slate-800">
-                  {s.pbr.toFixed(2)}
+                  {s.pbr > 0 ? s.pbr.toFixed(2) : "-"}
                 </div>
               </div>
               <div>
                 <div className="text-[10px] text-slate-400">ROE</div>
                 <div className="text-xs font-bold text-slate-900">
-                  {s.roe.toFixed(1)}%
+                  {s.roe !== 0 ? `${s.roe.toFixed(1)}%` : "-"}
                 </div>
               </div>
               <div>
                 <div className="text-[10px] text-slate-400">배당</div>
                 <div className="text-xs font-bold text-brand-600">
-                  {s.dividendYield.toFixed(1)}%
+                  {s.dividendYield > 0 ? `${s.dividendYield.toFixed(1)}%` : "-"}
                 </div>
               </div>
               <div>
                 <div className="text-[10px] text-slate-400">자사주</div>
                 <div className="text-xs font-bold text-emerald-700">
-                  {s.treasuryRatio.toFixed(1)}%
+                  {s.treasuryRatio > 0 ? `${s.treasuryRatio.toFixed(1)}%` : "-"}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-400">상반기</div>
+                <div
+                  className={`text-xs font-bold ${
+                    s.opGrowthH1 > 0
+                      ? "text-emerald-700"
+                      : s.opGrowthH1 < 0
+                      ? "text-red-500"
+                      : "text-slate-400"
+                  }`}
+                >
+                  {s.opGrowthH1 !== 0
+                    ? `${s.opGrowthH1 > 0 ? "+" : ""}${s.opGrowthH1.toFixed(0)}%`
+                    : "-"}
                 </div>
               </div>
             </div>
@@ -416,6 +806,46 @@ export default function ScreenerClient({
           </article>
         ))}
       </div>
+
+      {/* Pagination Bar */}
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+          <span>
+            전체{" "}
+            <strong className="text-slate-900">
+              {filteredStocks.length.toLocaleString("ko-KR")}
+            </strong>
+            개 중{" "}
+            <strong>
+              {((safePage - 1) * PAGE_SIZE + 1).toLocaleString("ko-KR")}–
+              {Math.min(safePage * PAGE_SIZE, filteredStocks.length).toLocaleString(
+                "ko-KR"
+              )}
+            </strong>{" "}
+            표시 (페이지 {safePage} / {totalPages})
+          </span>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={safePage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              이전
+            </button>
+            <button
+              type="button"
+              disabled={safePage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              다음
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
