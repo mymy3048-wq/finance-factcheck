@@ -21,6 +21,7 @@ type SortDir = "asc" | "desc";
 
 const FILTER_TABS: FilterOption[] = [
   "전체",
+  "12월 배당 TOP6",
   "자사주 10%+",
   "고배당",
   "저PER·고ROE",
@@ -28,6 +29,7 @@ const FILTER_TABS: FilterOption[] = [
 ];
 
 const TAG_STYLES: Record<ScreenerTag, string> = {
+  "12월 배당 TOP6": "bg-rose-50 text-rose-700 border-rose-200",
   "자사주 10%+": "bg-emerald-50 text-emerald-700 border-emerald-200",
   고배당: "bg-blue-50 text-brand-700 border-blue-200",
   "저PER·고ROE": "bg-amber-50 text-amber-800 border-amber-200",

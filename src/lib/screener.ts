@@ -1,4 +1,4 @@
-export type ScreenerTag = "자사주 10%+" | "고배당" | "소부장" | "저PER·고ROE";
+export type ScreenerTag = "12월 배당 TOP6" | "자사주 10%+" | "고배당" | "소부장" | "저PER·고ROE";
 
 export interface ScreenerStock {
   ticker: string;
