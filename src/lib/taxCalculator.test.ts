@@ -4,6 +4,7 @@ import {
   calculateTaxSimulation,
   resolveSalaryBracket,
   DEFAULT_TAX_INPUT,
+  TAX_CONSTANTS,
 } from "./taxCalculator";
 
 test("경계값 검증 1: 총급여 5,500만 원 정확히 경계(이하 16.5%, 초과 13.2%)", () => {
@@ -90,7 +91,40 @@ test("경계값 검증 4: ISA 서민형(400만 비과세)이 일반형(200만 �
   );
 });
 
-test("장기 복리 일관성: 절세 계좌 최종 세후 수령액이 일반 과세 계좌보다 항상 크고, 3개 요약 합계가 일치", () => {
+test("세법 정밀 검증 5: 연금 수령 시 '세액공제 원금 + 운용 수익' 전체에 5.5% 연금소득세 적용", () => {
+  const res = calculateTaxSimulation({
+    ...DEFAULT_TAX_INPUT,
+    salaryBracket: "under_55m",
+    pensionSavingAnnual: 6_000_000,
+    irpAnnual: 3_000_000,
+    isaAnnual: 0,
+    annualReturnRate: 6,
+    years: 10,
+  });
+  // 10년 기시불 900만 원 @ 6% 세전 잔액 직접 검산
+  let gross = 0;
+  for (let y = 1; y <= 10; y++) {
+    gross = (gross + 9_000_000) * 1.06;
+  }
+  // 공제 원금(9,000만) + 수익(gross - 9,000만) = gross 전액이 5.5% 과세 대상
+  const expectedNet = Math.round(gross * (1 - TAX_CONSTANTS.PENSION_INCOME_TAX_RATE));
+  assert.equal(res.finalTaxAdvantagedAssetOnly, expectedNet);
+});
+
+test("세법 정밀 검증 6: ISA 단일 계좌 총 누적 납입한도 1억 원 자동 캡 적용", () => {
+  const res = calculateTaxSimulation({
+    ...DEFAULT_TAX_INPUT,
+    pensionSavingAnnual: 0,
+    irpAnnual: 0,
+    isaAnnual: 20_000_000, // 연 2,000만 원 * 10년 -> 5년차에 1억 원 캡 도달해야 함
+    years: 10,
+  });
+  assert.equal(res.isIsaLifetimeCapReached, true);
+  assert.equal(res.totalIsaPrincipal, 100_000_000);
+  assert.equal(res.totalPrincipal, 100_000_000);
+});
+
+test("장기 복리 일관성 7: 절세 계좌 최종 세후 수령액이 일반 과세 계좌보다 항상 크고, 3개 요약 합계가 일치", () => {
   const res = calculateTaxSimulation(DEFAULT_TAX_INPUT);
   assert.equal(res.yearlyData.length, DEFAULT_TAX_INPUT.years);
   assert.ok(res.finalTaxAdvantagedTotal > res.finalTaxableAmount);

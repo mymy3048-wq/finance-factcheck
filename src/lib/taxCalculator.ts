@@ -8,14 +8,16 @@
  * 2. 연금계좌 세액공제 납입 한도:
  *    - 연금저축 단독: 연 600만 원 한도
  *    - 연금저축 + IRP 합산: 연 900만 원 한도 (자동 캡 적용)
- * 3. ISA 과세 특례 (중개형 기준):
- *    - 연간 납입 한도: 2,000만 원
+ * 3. ISA 과세 특례 (중개형 단일 계좌 기준):
+ *    - 연간 납입 한도: 2,000만 원 / 총 누적 납입 한도: 1억 원 (자동 캡 적용)
  *    - 일반형: 순수익 200만 원까지 비과세, 초과분 9.9% 분리과세
  *    - 서민형(총급여 5,000만 원 이하 등): 순수익 400만 원까지 비과세, 초과분 9.9% 분리과세
  * 4. 일반 과세 계좌 비교 모델:
- *    - 배당/이자소득세 15.4% 매년 원천징수 후 세후 수익 재투자 가정
- * 5. 연금계좌 운용 수익 과세:
- *    - 운용 기간 중 과세이연(전액 복리 재투자), 연금 수령 시 저율 연금소득세 5.5% 적용 가정
+ *    - 절세 계좌와 동일한 연도별 납입 원금 투입, 배당/이자소득세 15.4% 매년 원천징수 후 재투자 가정
+ * 5. 연금계좌 연금 수령 시 과세 (소득세법 제20조의3):
+ *    - 운용 기간 중 과세이연(0%) 복리 성장
+ *    - 만 55세 이후 연금 수령 시 '세액공제 받은 원금 + 운용 수익' 전체에 저율 연금소득세 5.5% 적용
+ *    - 세액공제 미인정 초과 납입 원금은 인출 시 비과세 처리
  */
 
 export type SalaryBracket = "under_55m" | "over_55m";
@@ -41,13 +43,13 @@ export interface TaxCalcInput {
 export interface YearlySimulationPoint {
   year: number;
   label: string;
-  /** 누적 납입 원금 */
+  /** 누적 납입 원금 (ISA 1억 한도 반영) */
   principal: number;
   /** 일반 과세 계좌 세후 평가액 (배당소득세 15.4% 적용) */
   taxableAccount: number;
   /** 절세 계좌 세후 최종 수령액 (절세 계좌 세후 평가액 + 누적 연말정산 환급액) */
   taxAdvantagedTotal: number;
-  /** 절세 계좌 세후 순수 평가액 (환급액 제외) */
+  /** 절세 계좌 세후 순수 평가액 (환급액 제외, 연금소득세 5.5% 반영) */
   taxAdvantagedAssetOnly: number;
   /** 누적 연말정산 환급액 */
   cumulativeTaxRefund: number;
@@ -66,19 +68,23 @@ export interface TaxCalcResult {
   eligiblePensionTotal: number;
   /** 연금저축 + IRP 입력 합계가 900만 원 공제 한도를 초과했는지 여부 */
   isPensionCapExceeded: boolean;
+  /** ISA 총 누적 납입액이 법정 단일 계좌 상한(1억 원)에 도달해 추가 납입이 제한되었는지 여부 */
+  isIsaLifetimeCapReached: boolean;
+  /** 투자 기간 내 실제 ISA 누적 납입 원금 (최대 1억 원) */
+  totalIsaPrincipal: number;
   /** 올해 연말정산 예상 환급액 (원) */
   annualTaxRefund: number;
-  /** 투자 기간 총 납입 원금 */
+  /** 투자 기간 총 납입 원금 (ISA 1억 한도 반영) */
   totalPrincipal: number;
   /** 일반 과세 계좌 최종 세후 수령액 */
   finalTaxableAmount: number;
-  /** 절세 계좌 최종 세후 순수 평가액 (환급액 제외) */
+  /** 절세 계좌 최종 세후 순수 평가액 (환급액 제외, 연금소득세 5.5% 반영) */
   finalTaxAdvantagedAssetOnly: number;
   /** 절세 계좌 최종 세후 수령액 (누적 환급액 포함) */
   finalTaxAdvantagedTotal: number;
   /** 요약 1: 연말정산 환급 누적액 */
   totalTaxRefund: number;
-  /** 요약 2: 과세이연·비과세 운용 수익 차이 */
+  /** 요약 2: 과세이연·비과세 운용 세후 자산 차이 (연금소득세 5.5% 차감 후) */
   taxDeferralAndExemptionGain: number;
   /** 요약 3: 최종 세후 총 이득 */
   totalNetBenefit: number;
@@ -92,6 +98,7 @@ export const TAX_CONSTANTS = {
   PENSION_SAVING_MAX_DEDUCTIBLE: 6_000_000,
   PENSION_TOTAL_MAX_DEDUCTIBLE: 9_000_000,
   ISA_ANNUAL_MAX: 20_000_000,
+  ISA_LIFETIME_MAX: 100_000_000,
   CREDIT_RATE_UNDER_55M: 0.165,
   CREDIT_RATE_OVER_55M: 0.132,
   GENERAL_DIVIDEND_TAX_RATE: 0.154,
@@ -171,46 +178,68 @@ export function calculateTaxSimulation(rawInput: TaxCalcInput): TaxCalcResult {
       ? TAX_CONSTANTS.ISA_TAX_FREE_LOW_INCOME
       : TAX_CONSTANTS.ISA_TAX_FREE_GENERAL;
 
-  // 2. 연도별 복리 시뮬레이션
+  // 2. 연도별 복리 시뮬레이션 (ISA 총 누적 1억 원 한도 + 동일 원금 비교)
   const r = annualReturnRate / 100;
   const rTaxable = r * (1 - TAX_CONSTANTS.GENERAL_DIVIDEND_TAX_RATE);
 
-  const totalAnnualContribution = pensionSavingAnnual + irpAnnual + isaAnnual;
   const pensionAnnualTotal = pensionSavingAnnual + irpAnnual;
+  const isIsaLifetimeCapReached =
+    isaAnnual * years > TAX_CONSTANTS.ISA_LIFETIME_MAX;
 
   let taxableBalance = 0;
   let pensionGrossBalance = 0;
   let isaGrossBalance = 0;
+  let cumulativePrincipal = 0;
+  let cumulativeIsaPrincipal = 0;
 
   const yearlyData: YearlySimulationPoint[] = [];
 
   for (let y = 1; y <= years; y++) {
-    const principal = totalAnnualContribution * y;
+    // 단일 ISA 계좌 총 납입 한도(1억 원) 캡 적용
+    const isaDepositThisYear = Math.min(
+      isaAnnual,
+      Math.max(0, TAX_CONSTANTS.ISA_LIFETIME_MAX - cumulativeIsaPrincipal)
+    );
+    const totalDepositThisYear = pensionAnnualTotal + isaDepositThisYear;
+
+    cumulativeIsaPrincipal += isaDepositThisYear;
+    cumulativePrincipal += totalDepositThisYear;
     const pensionPrincipal = pensionAnnualTotal * y;
-    const isaPrincipal = isaAnnual * y;
+    const deductiblePensionPrincipal = eligiblePensionTotal * y;
 
     // 매년 초 납입 가정 (기시불 복리)
-    // 일반 과세 계좌: 매년 수익에 15.4% 과세 후 재투자
-    taxableBalance = (taxableBalance + totalAnnualContribution) * (1 + rTaxable);
+    // 일반 과세 계좌: 절세 계좌와 동일한 연도별 납입액 투입, 매년 수익에 15.4% 과세 후 재투자
+    taxableBalance = (taxableBalance + totalDepositThisYear) * (1 + rTaxable);
 
     // 연금 계좌(연금저축+IRP): 과세이연으로 전액 복리 성장
     pensionGrossBalance = (pensionGrossBalance + pensionAnnualTotal) * (1 + r);
 
-    // ISA 계좌: 운용 중 비과세 복리 성장
-    isaGrossBalance = (isaGrossBalance + isaAnnual) * (1 + r);
+    // ISA 계좌: 운용 중 비과세 복리 성장 (1억 원 도달 이후에는 기존 잔액만 복리 운용)
+    isaGrossBalance = (isaGrossBalance + isaDepositThisYear) * (1 + r);
 
-    // y년차 시점 해지/수령 가정 세후 정산
-    const pensionGrossProfit = Math.max(0, pensionGrossBalance - pensionPrincipal);
+    // y년차 시점 연금 수령/만기 정산 가정:
+    // 현행 소득세법상 연금소득세(5.5%)는 '세액공제 받은 원금 + 운용 수익' 전체에 부과
+    // (세액공제를 받지 않은 초과 납입 원금은 인출 시 비과세)
+    const pensionGrossProfit = Math.max(
+      0,
+      pensionGrossBalance - pensionPrincipal
+    );
+    const pensionTaxableBase = deductiblePensionPrincipal + pensionGrossProfit;
     const pensionNetBalance =
       pensionGrossBalance -
-      pensionGrossProfit * TAX_CONSTANTS.PENSION_INCOME_TAX_RATE;
+      pensionTaxableBase * TAX_CONSTANTS.PENSION_INCOME_TAX_RATE;
 
-    const isaGrossProfit = Math.max(0, isaGrossBalance - isaPrincipal);
+    const isaGrossProfit = Math.max(
+      0,
+      isaGrossBalance - cumulativeIsaPrincipal
+    );
     const isaTaxableProfit = Math.max(0, isaGrossProfit - isaTaxFreeLimit);
     const isaTax = isaTaxableProfit * TAX_CONSTANTS.ISA_SEPARATE_TAX_RATE;
     const isaNetBalance = isaGrossBalance - isaTax;
 
-    const taxAdvantagedAssetOnly = Math.round(pensionNetBalance + isaNetBalance);
+    const taxAdvantagedAssetOnly = Math.round(
+      pensionNetBalance + isaNetBalance
+    );
     const cumulativeTaxRefund = annualTaxRefund * y;
     const taxAdvantagedTotal = taxAdvantagedAssetOnly + cumulativeTaxRefund;
     const taxableRounded = Math.round(taxableBalance);
@@ -219,7 +248,7 @@ export function calculateTaxSimulation(rawInput: TaxCalcInput): TaxCalcResult {
     yearlyData.push({
       year: y,
       label: `${y}년차`,
-      principal,
+      principal: cumulativePrincipal,
       taxableAccount: taxableRounded,
       taxAdvantagedTotal,
       taxAdvantagedAssetOnly,
@@ -244,6 +273,8 @@ export function calculateTaxSimulation(rawInput: TaxCalcInput): TaxCalcResult {
     eligibleIrp,
     eligiblePensionTotal,
     isPensionCapExceeded,
+    isIsaLifetimeCapReached,
+    totalIsaPrincipal: cumulativeIsaPrincipal,
     annualTaxRefund,
     totalPrincipal,
     finalTaxableAmount,

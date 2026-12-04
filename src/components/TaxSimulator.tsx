@@ -244,7 +244,7 @@ export default function TaxSimulator() {
               <NumberSliderField
                 id="isa-annual"
                 label="ISA 연간 납입액"
-                helper="연간 한도 2,000만 원"
+                helper="연 2,000만 · 총 1억 원 한도"
                 value={input.isaAnnual}
                 min={0}
                 max={TAX_CONSTANTS.ISA_ANNUAL_MAX}
@@ -253,6 +253,17 @@ export default function TaxSimulator() {
                 displayMultiplier={10_000}
                 onChange={(val) => updateField("isaAnnual", val)}
               />
+              {result.isIsaLifetimeCapReached && (
+                <div className="flex items-start gap-2 rounded-lg bg-blue-50 px-3 py-2 text-xs text-blue-800">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" />
+                  <span>
+                    단일 ISA 계좌 법정 총 납입 한도(<strong>1억 원</strong>)
+                    도달 시 추가 납입이 자동 중단되며, 이후 기존 잔액만 복리
+                    운용됩니다. (누적 ISA 원금:{" "}
+                    {formatKRWShort(result.totalIsaPrincipal)})
+                  </span>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 gap-2">
                 {(
@@ -379,13 +390,14 @@ export default function TaxSimulator() {
 
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
               <p className="text-xs font-semibold text-slate-500">
-                과세이연·비과세 수익 차이
+                세후 운용 자산 차이 (연금세 5.5% 반영)
               </p>
               <p className="mt-2 text-xl font-extrabold text-slate-900">
-                +{formatKRWShort(result.taxDeferralAndExemptionGain)}
+                {result.taxDeferralAndExemptionGain >= 0 ? "+" : ""}
+                {formatKRWShort(result.taxDeferralAndExemptionGain)}
               </p>
               <p className="mt-1 text-[11px] text-slate-400">
-                일반계좌(15.4%) 대비 운용 우위
+                공제 원금·수익 연금세 5.5% 차감 후 비교
               </p>
             </div>
 
