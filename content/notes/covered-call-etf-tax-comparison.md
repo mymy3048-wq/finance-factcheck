@@ -5,6 +5,8 @@ date: "2026-12-05"
 category: "절세·세무"
 readTime: "6분"
 summary: "KODEX 200타겟위클리 등 국내 주식형 커버드콜과 TIGER·KODEX 미국배당커버드콜의 과세 기준 차이를 2억 투자(연 분배금 2,400만 원) 기준으로 실측 비교하고, 계좌 배치 기준을 정리했습니다."
+youtubeId: "Hp9TFnuind4"
+youtubeTitle: "KODEX 200타겟위클리·TIGER 미국배당커버드콜 | 월배당 커버드콜, 세금 진짜 비과세일까요? | 국내 vs 미국 실측"
 ---
 
 ## 1. 월배당 커버드콜 ETF는 모두 비과세일까?
