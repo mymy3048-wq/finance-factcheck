@@ -8,6 +8,9 @@ import {
   ChevronLeft,
   ChevronRight,
   Database,
+  Download,
+  ExternalLink,
+  Link2,
   PlayCircle,
   RotateCcw,
   Search,
@@ -31,6 +34,10 @@ type SortKey =
 type SortDir = "asc" | "desc";
 
 const PAGE_SIZE = 50;
+const FREE_CSV_LIMIT = 30;
+// TODO: 크몽 상품 등록 후 상품 URL로 교체
+const KMONG_GIG_URL =
+  "https://kmong.com/search?keyword=%EC%A3%BC%EC%8B%9D+%EB%8D%B0%EC%9D%B4%ED%84%B0&type=gigs";
 
 const FILTER_TABS: FilterOption[] = [
   "전체",
@@ -157,6 +164,83 @@ export default function ScreenerClient({
       setSortKey(key);
       setSortDir(key === "per" || key === "pbr" ? "asc" : "desc");
     }
+  };
+
+  const [copied, setCopied] = useState(false);
+
+  // Restore filter state from URL query on mount (shareable links)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tab = params.get("tab");
+    if (tab && (FILTER_TABS as string[]).includes(tab)) {
+      setActiveTab(tab as FilterOption);
+    }
+    const mkt = params.get("market");
+    if (mkt === "코스피" || mkt === "코스닥") setMarket(mkt);
+    const q = params.get("q");
+    if (q) setQuery(q);
+    const next: CustomFilters = { ...EMPTY_FILTERS };
+    (Object.keys(EMPTY_FILTERS) as (keyof CustomFilters)[]).forEach((k) => {
+      const v = params.get(k);
+      if (v) next[k] = v;
+    });
+    if (Object.values(next).some((v) => v !== "")) {
+      setFilters(next);
+      setShowFilters(true);
+    }
+    const sk = params.get("sort");
+    if (sk && ["per","pbr","roe","dividendYield","treasuryRatio","opGrowthH1"].includes(sk)) {
+      setSortKey(sk as SortKey);
+    }
+    const sd = params.get("dir");
+    if (sd === "asc" || sd === "desc") setSortDir(sd);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Reflect filter state into URL without navigation
+  useEffect(() => {
+    const params = new URLSearchParams();
+    if (activeTab !== "전체") params.set("tab", activeTab);
+    if (market !== "전체") params.set("market", market);
+    if (query.trim()) params.set("q", query.trim());
+    (Object.keys(filters) as (keyof CustomFilters)[]).forEach((k) => {
+      if (filters[k].trim()) params.set(k, filters[k].trim());
+    });
+    if (sortKey !== "dividendYield") params.set("sort", sortKey);
+    if (sortDir !== "desc") params.set("dir", sortDir);
+    const qs = params.toString();
+    const url = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    window.history.replaceState(null, "", url);
+  }, [activeTab, market, query, filters, sortKey, sortDir]);
+
+  const copyShareLink = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const downloadCsv = () => {
+    const rows = filteredStocks.slice(0, FREE_CSV_LIMIT);
+    const header = ["종목코드","종목명","시장","업종","PER","PBR","ROE(%)","배당수익률(%)","자사주비율(%)","상반기영업이익증가율(%)","시가총액","배당성향(%)","태그"];
+    const esc = (v: string | number | undefined) => {
+      const t = v === undefined ? "" : String(v);
+      return /[",\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const lines = rows.map((r) =>
+      [r.ticker, r.name, r.market, r.sector, r.per, r.pbr, r.roe, r.dividendYield, r.treasuryRatio, r.opGrowthH1, r.mcap ?? "", r.payout ?? "", r.tags.join(";")].map(esc).join(",")
+    );
+    const csv = "\uFEFF" + [header.join(","), ...lines].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `screener-top${rows.length}-${dataset?.updatedAt ?? "data"}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const resetAll = () => {
@@ -286,6 +370,41 @@ export default function ScreenerClient({
           기준일: {dataset?.updatedAt} · {dataset?.source}
         </span>
       </div>
+
+      {/* Actions: free CSV, share link, paid full data CTA */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onClick={downloadCsv}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 sm:text-sm"
+        >
+          <Download className="h-4 w-4" />
+          상위 {FREE_CSV_LIMIT}개 CSV 무료 다운로드
+        </button>
+        <button
+          type="button"
+          onClick={copyShareLink}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50 sm:text-sm"
+        >
+          <Link2 className="h-4 w-4" />
+          {copied ? "링크 복사됨" : "이 조건 링크 복사"}
+        </button>
+        <a
+          href={KMONG_GIG_URL}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-brand-700 sm:text-sm"
+        >
+          전체 명단 엑셀 + 맞춤 조건 데이터 받기
+          <ExternalLink className="h-4 w-4" />
+        </a>
+      </div>
+      {filteredStocks.length > FREE_CSV_LIMIT && (
+        <p className="text-xs text-slate-500">
+          조건 일치 {filteredStocks.length.toLocaleString("ko-KR")}개 중 상위 {FREE_CSV_LIMIT}개까지 무료로 제공합니다.
+          전체 명단과 맞춤 조건 스크리닝 결과는 위 버튼에서 신청할 수 있습니다.
+        </p>
+      )}
 
       {/* Preset Filter Tabs */}
       <div className="flex flex-wrap gap-1.5">
