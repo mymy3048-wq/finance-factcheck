@@ -35,9 +35,7 @@ type SortDir = "asc" | "desc";
 
 const PAGE_SIZE = 50;
 const FREE_CSV_LIMIT = 30;
-// TODO: 크몽 상품 등록 후 상품 URL로 교체
-const KMONG_GIG_URL =
-  "https://kmong.com/search?keyword=%EC%A3%BC%EC%8B%9D+%EB%8D%B0%EC%9D%B4%ED%84%B0&type=gigs";
+const KMONG_GIG_URL = "https://kmong.com/gig/918697";
 
 const FILTER_TABS: FilterOption[] = [
   "전체",
